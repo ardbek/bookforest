@@ -12,6 +12,8 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.regex.Pattern;
+import java.util.stream.Collectors;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageImpl;
 import org.springframework.data.domain.Pageable;
@@ -23,6 +25,11 @@ import org.springframework.stereotype.Repository;
  */
 @Repository
 public class BookSearchRepositoryImpl implements BookSearchRepository {
+
+    /** FULLTEXT 검색어 조각 구분자(문자·숫자가 아닌 글자) */
+    private static final Pattern FULL_TEXT_TERM_DELIMITER = Pattern.compile("[^\\p{L}\\p{M}\\p{N}]+");
+    /** MySQL ngram_token_size 설정값 */
+    private static final int NGRAM_TOKEN_SIZE = 2;
 
     private final EntityManager entityManager;
 
@@ -380,12 +387,10 @@ public class BookSearchRepositoryImpl implements BookSearchRepository {
             case AUTHOR -> clauses.add("lower(bo.authorNorm) like :keyword");
             case PUBLISHER -> clauses.add("lower(bo.publisherNorm) like :keyword");
             case ALL -> {
-                // ngram 토큰(2글자)보다 짧은 한 글자 키워드와, 불리언 모드 구문을 깨는 큰따옴표가 든 키워드는 LIKE만 사용
-                String fullTextClause = keyword.codePointCount(0, keyword.length()) > 1
-                    && !keyword.contains("\"")
-                    ? "full_text_match(bo.titleNorm, bo.authorNorm, "
-                        + "bo.publisherNorm, :fullTextKeyword) and "
-                    : "";
+                String fullTextKeyword = toFullTextKeyword(keyword);
+                String fullTextClause = fullTextKeyword.isEmpty()
+                    ? ""
+                    : "full_text_match(bo.titleNorm, bo.authorNorm, bo.publisherNorm, :fullTextKeyword) and ";
                 clauses.add(fullTextClause + """
                     (
                         lower(bo.titleNorm) like :keyword
@@ -393,12 +398,24 @@ public class BookSearchRepositoryImpl implements BookSearchRepository {
                         or lower(bo.publisherNorm) like :keyword
                     )
                     """);
-                if (!fullTextClause.isEmpty()) {
-                    parameters.put("fullTextKeyword", "+\"" + keyword + "\"");
+                if (!fullTextKeyword.isEmpty()) {
+                    parameters.put("fullTextKeyword", fullTextKeyword);
                 }
             }
         }
         parameters.put("keyword", keywordPattern);
+    }
+
+    /**
+     * 키워드의 FULLTEXT 후보 필터용 불리언 검색어 변환, 쓸 수 있는 조각이 없으면 빈 문자열
+     * ngram은 공백·문장부호를 넘거나 2글자보다 짧은 토큰을 만들지 않아 키워드 전체를 구문으로 걸면 결과 누락
+     * 문자·숫자로 된 2글자 이상 조각만 각각 필수 구문으로 걸고, 최종 일치 여부는 함께 거는 LIKE 조건으로 판단
+     */
+    private String toFullTextKeyword(String keyword) {
+        return FULL_TEXT_TERM_DELIMITER.splitAsStream(keyword)
+            .filter(term -> term.codePointCount(0, term.length()) >= NGRAM_TOKEN_SIZE)
+            .map(term -> "+\"" + term + "\"")
+            .collect(Collectors.joining(" "));
     }
 
     private String buildLibraryExistsClause(

@@ -12,6 +12,8 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
@@ -70,6 +72,27 @@ class BookSearchRepositoryFullTextTest {
         assertThat(result.getContent())
             .extracting(BookOrigin::getTitleRaw)
             .containsExactly("자바의 정석");
+    }
+
+    @ParameterizedTest(name = "{1}")
+    @CsvSource(delimiter = '|', value = {
+        "자바의 정석 java 입문 | java",
+        "나는 왜 이 일을 하는가 | 나는 왜",
+        "c++ 프로그래밍 | c++",
+        "총 균 쇠 | 총 균 쇠"
+    })
+    @DisplayName("불용어가 든 키워드, 한 글자 단어나 기호가 섞인 키워드도 LIKE와 같이 통합 검색 결과에 포함")
+    void searchBooksFindsBookByKeywordWithStopwordOrShortTerm(String title, String keyword) {
+        // given
+        transactionTemplate.executeWithoutResult(status -> saveBook(title, title));
+
+        // when
+        Page<BookOrigin> result = bookRepository.searchBooks(allTypeCondition(keyword), PageRequest.of(0, 20));
+
+        // then
+        assertThat(result.getContent())
+            .extracting(BookOrigin::getTitleRaw)
+            .containsExactly(title);
     }
 
     @Test
